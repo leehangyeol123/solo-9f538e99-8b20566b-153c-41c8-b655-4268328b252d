@@ -1,11 +1,23 @@
 services:
   precheck:
     build: .
-    image: etcd-replace-precheck:1.0.0
+    image: etcd-replace-precheck:1.1.0
     container_name: etcd-replace-precheck
     ports:
       - "8000:8000"
     restart: unless-stopped
+    environment:
+      # 每次演练都会在 /data/drill 下建临时实例目录，结束即删。
+      DRILL_WORK_DIR: /data/drill
+      DRILL_TIMEOUT_SECONDS: "45"
+      DRILL_PAGE_SIZE: "200"
+      # 并发演练上限（每次一个 etcd 进程），与应用内 MAX_CONCURRENT_DRILLS 对应。
+    volumes:
+      - drill-data:/data/drill
+    # 演练要起子进程、绑 unix socket，默认的 no-new-privileges 足够；
+    # 不需要挂 docker.sock，也不访问任何外部 etcd。
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test:
         - CMD
@@ -16,3 +28,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 5s
+
+volumes:
+  drill-data:

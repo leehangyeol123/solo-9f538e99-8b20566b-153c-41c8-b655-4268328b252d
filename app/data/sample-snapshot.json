@@ -1,0 +1,10 @@
+{
+  "file": "sample-snapshot.db",
+  "generated_by": "python -m app.sample_snapshot",
+  "etcd_version": "3.6.17",
+  "revision": 9,
+  "total_key": 8,
+  "prefix": "/registry/",
+  "suggested_last_revision": 8,
+  "note": "旧 Watch 的 last_revision 取 suggested_last_revision（< 快照 revision），恢复后从下一号续订即收到压缩错误"
+}

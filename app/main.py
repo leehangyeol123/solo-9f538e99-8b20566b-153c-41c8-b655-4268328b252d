@@ -1,34 +1,58 @@
-"""etcd 换机预检服务（FastAPI）。
+"""etcd 换机预检 / 快照恢复演练服务（FastAPI）。
 
-值班员提交当前成员现状 + 最多两组换机目标，接口返回：
-  - 满足“每步前后在线投票成员过半”的安全操作顺序
-  - 眼下可执行的 etcdctl 命令
-  - 需要等待追平 / 找不到安全顺序时的卡点说明
+- 换机预检：提交当前成员现状 + 最多两组换机目标，返回安全操作顺序与 etcdctl 命令。
+- 快照恢复演练：提交 etcd 快照 / 前缀 / 旧 Watch revision，在本机隔离的单节点
+  etcd 3.6 上实跑恢复与 Watch 续订（见 app/drill.py）。
 
-服务无状态：执行了部分操作、或有成员掉线后，把最新现状重新提交即可重排余下步骤。
+预检无状态：执行了部分操作、或有成员掉线后，把最新现状重新提交即可重排余下步骤。
 """
 
 from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
 
 from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import RedirectResponse
 from typing_extensions import Annotated
 
+from .drill import cleanup_stale, config_from_env
+from .drill_api import router as drill_router
 from .planner import Goal, MemberState
 from .schemas import PrecheckRequest, PrecheckResponse
 from .service import build_report
 
+log = logging.getLogger("etcd.precheck")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    # 上一次进程被强杀时 finally 可能没跑到，启动时清掉陈旧的演练临时目录。
+    cfg = config_from_env()
+    removed = cleanup_stale(cfg.work_dir)
+    if removed:
+        log.warning("清理陈旧演练目录 %d 个：%s", len(removed), ", ".join(removed))
+    yield
+
+
 app = FastAPI(
-    title="etcd 换机预检",
+    title="etcd 换机预检 / 快照恢复演练",
     description=(
-        "为 Kubernetes 值班员规划 etcd 成员换机的安全操作顺序。\n\n"
-        "**约束**：每步前后在线投票成员都须过半；同一时刻最多一个 learner，"
+        "为 Kubernetes 值班员提供两类能力：\n\n"
+        "1. **换机预检**（`POST /v1/precheck`）：规划 etcd 成员换机的安全操作顺序。\n"
+        "2. **快照恢复演练**（`POST /v1/drill/snapshot-restore`）：提交 etcd 快照、"
+        "键前缀和旧 Watch 最后 revision，在本机隔离的单节点 etcd 3.6 上实跑"
+        "恢复 → 旧 Watch 续订收到压缩错误 → 全量重读 → 探测写入 → 重新订阅收到该写入。\n\n"
+        "**预检约束**：每步前后在线投票成员都须过半；同一时刻最多一个 learner，"
         "追平才能晋升；被占用的 peer URL 须先腾出再用。\n\n"
-        "**用法**：提交当前成员现状与最多两组换机目标；执行部分操作或成员掉线后，"
+        "**预检用法**：提交当前成员现状与最多两组换机目标；执行部分操作或成员掉线后，"
         "把最新现状重新提交即可重排余下步骤。下方示例可直接 Try it out 演示。"
     ),
-    version="1.0.0",
+    version="1.1.0",
+    lifespan=lifespan,
 )
+
+app.include_router(drill_router)
 
 # ---------------------------------------------------------------------------
 # /docs 演示示例
